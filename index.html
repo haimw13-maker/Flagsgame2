@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>משחק הדגלים הגדול</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #3498db;
+            --success: #27ae60;
+            --error: #e74c3c;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 120vh; /* מאפשר גלילה למטה */
+            padding-bottom: 50px;
+        }
+
+        #game-container {
+            width: 90%;
+            max-width: 500px;
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            margin-top: 30px;
+            text-align: center;
+        }
+
+        .header-info {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            font-weight: bold;
+            font-size: 1.2rem;
+        }
+
+        #timer-box {
+            color: var(--error);
+            font-size: 1.5rem;
+        }
+
+        #flag-container img {
+            width: 100%;
+            max-height: 200px;
+            object-fit: contain;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .options-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+        }
+
+        button {
+            padding: 15px;
+            font-size: 1.1rem;
+            border: none;
+            border-radius: 8px;
+            background: #ecf0f1;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        button:hover { background: #d5dbdb; }
+        .correct { background: var(--success) !important; color: white; }
+        .wrong { background: var(--error) !important; color: white; }
+
+        #leaderboard {
+            margin-top: 30px;
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        #leaderboard th, #leaderboard td {
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .share-btn {
+            background: var(--success);
+            color: white;
+            margin-top: 20px;
+            width: 100%;
+        }
+
+        footer { margin-top: auto; padding: 20px; color: #7f8c8d; font-size: 0.8rem; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="header-info">
+        <div>ניקוד: <span id="score">0</span></div>
+        <div id="timer-box">⏱ <span id="timer">10</span></div>
+    </div>
+
+    <div id="flag-container">
+        <img id="display-media" src="" alt="Flag/Map">
+    </div>
+
+    <h3 id="question-text">איזו מדינה זו?</h3>
+
+    <div class="options-grid" id="options">
+        </div>
+
+    <hr>
+    <h4>🏆 טופ 10 שיאים עולמי</h4>
+    <table id="leaderboard">
+        <thead>
+            <tr>
+                <th>מקום</th>
+                <th>שם</th>
+                <th>ניקוד</th>
+            </tr>
+        </thead>
+        <tbody id="leaderboard-body">
+            </tbody>
+    </table>
+
+    <button class="share-btn" onclick="shareToWhatsApp()">שתף תוצאה בוואטסאפ 🚀</button>
+</div>
+
+<footer>כל הזכויות שמורות &copy; 2026 - משחק הדגלים</footer>
+
+<script>
+    // --- הגדרות Firebase (תחליף בפרטים שלך אם תרצה סנכרון אמיתי) ---
+    const firebaseConfig = {
+        databaseURL: "YOUR_FIREBASE_URL_HERE" 
+    };
+    // במידה ואין Firebase, נשתמש ב-LocalStorage כברירת מחדל
+    let useFirebase = false;
+
+    // --- מאגר נתונים (דוגמה - תוסיף כאן עוד מדינות) ---
+    const countries = [
+        { name: "ישראל", continent: "Asia", img: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/Flag_of_Israel.svg/800px-Flag_of_Israel.svg.png", isMap: false },
+        { name: "ישראל (מפה)", continent: "Asia", img: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Israel_map_2024.png/400px-Israel_map_2024.png", isMap: true }, // מפה הכוללת את כל השטח
+        { name: "צרפת", continent: "Europe", img: "https://upload.wikimedia.org/wikipedia/en/c/c3/Flag_of_France.svg" },
+        { name: "גרמניה", continent: "Europe", img: "https://upload.wikimedia.org/wikipedia/en/b/ba/Flag_of_Germany.svg" },
+        { name: "יפן", continent: "Asia", img: "https://upload.wikimedia.org/wikipedia/en/9/9e/Flag_of_Japan.svg" },
+        { name: "ארה\"ב", continent: "Americas", img: "https://upload.wikimedia.org/wikipedia/en/a/a4/Flag_of_the_United_States.svg" },
+        { name: "ברזיל", continent: "Americas", img: "https://upload.wikimedia.org/wikipedia/en/0/05/Flag_of_Brazil.svg" },
+        { name: "מצרים", continent: "Africa", img: "https://upload.wikimedia.org/wikipedia/commons/f/fe/Flag_of_Egypt.svg" }
+    ];
+
+    let currentScore = 0;
+    let timeLeft = 10;
+    let timerInterval;
+    let currentCountry;
+
+    function initGame() {
+        loadQuestion();
+        updateLeaderboard();
+    }
+
+    function loadQuestion() {
+        clearInterval(timerInterval);
+        timeLeft = 10;
+        document.getElementById('timer').innerText = timeLeft;
+        
+        // בחירת מדינה רנדומלית
+        currentCountry = countries[Math.floor(Math.random() * countries.length)];
+        document.getElementById('display-media').src = currentCountry.img;
+
+        // יצירת אפשרויות מאותה יבשת
+        let sameContinent = countries.filter(c => c.continent === currentCountry.continent && c.name !== currentCountry.name);
+        
+        // ערבוב ובחירת 4 מסיחים
+        let distractors = sameContinent.sort(() => 0.5 - Math.random()).slice(0, 4);
+        let options = [...distractors, currentCountry].sort(() => 0.5 - Math.random());
+
+        const optionsDiv = document.getElementById('options');
+        optionsDiv.innerHTML = '';
+        
+        options.forEach(opt => {
+            const btn = document.createElement('button');
+            btn.innerText = opt.name;
+            btn.onclick = () => checkAnswer(opt.name, btn);
+            optionsDiv.appendChild(btn);
+        });
+
+        startTimer();
+    }
+
+    function startTimer() {
+        timerInterval = setInterval(() => {
+            timeLeft--;
+            document.getElementById('timer').innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(timerInterval);
+                alert("נגמר הזמן! המשחק נגמר.");
+                saveScore();
+                resetGame();
+            }
+        }, 1000);
+    }
+
+    function checkAnswer(selectedName, btn) {
+        clearInterval(timerInterval);
+        if (selectedName === currentCountry.name) {
+            btn.classList.add('correct');
+            currentScore += (10 + timeLeft); // בונוס מהירות
+            document.getElementById('score').innerText = currentScore;
+            setTimeout(loadQuestion, 1000);
+        } else {
+            btn.classList.add('wrong');
+            alert("טעות! המשחק נגמר. ניקוד סופי: " + currentScore);
+            saveScore();
+            resetGame();
+        }
+    }
+
+    function resetGame() {
+        currentScore = 0;
+        document.getElementById('score').innerText = "0";
+        loadQuestion();
+    }
+
+    // --- מערכת שיאים ---
+    function saveScore() {
+        const userName = prompt("כל הכבוד! הכנס שם ללוח השיאים:") || "שחקן אנונימי";
+        let highscores = JSON.parse(localStorage.getItem('flagScores')) || [];
+        highscores.push({name: userName, score: currentScore});
+        highscores.sort((a,b) => b.score - a.score);
+        highscores = highscores.slice(0, 10);
+        localStorage.setItem('flagScores', JSON.stringify(highscores));
+        updateLeaderboard();
+    }
+
+    function updateLeaderboard() {
+        const list = JSON.parse(localStorage.getItem('flagScores')) || [];
+        const tbody = document.getElementById('leaderboard-body');
+        tbody.innerHTML = list.map((item, index) => `
+            <tr>
+                <td>${index + 1}</td>
+                <td>${item.name}</td>
+                <td>${item.score}</td>
+            </tr>
+        `).join('');
+    }
+
+    function shareToWhatsApp() {
+        const gameUrl = "https://hagay100.github.io/game/";
+        const text = `הצלחתי להשיג ${currentScore} נקודות במשחק הדגלים! בואו נראה אם תעקפו אותי: ${gameUrl}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    }
+
+    initGame();
+</script>
+
+</body>
+</html>
